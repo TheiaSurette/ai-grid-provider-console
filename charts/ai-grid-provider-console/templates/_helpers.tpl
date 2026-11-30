@@ -35,7 +35,7 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
 {{- if and .inject .configMapName -}}
 {{- fail "backend.trustedCABundle: set inject or configMapName, not both" -}}
 {{- end -}}
-{{- if .inject -}}{{ include "console.fullname" $ }}-trusted-ca-bundle{{- else -}}{{ .configMapName }}{{- end -}}
+{{- if .inject -}}{{ include "console.fullname" $ }}-trusted-ca-bundle{{- else -}}{{ .configMapName | default "" }}{{- end -}}
 {{- end -}}
 {{- end -}}
 {{/* Not defaulted when empty: an empty name would render `name: ""`, which no Secret has. */}}

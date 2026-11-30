@@ -145,11 +145,14 @@ Two ways to give it the ConfigMap:
   bundle doesn't hold the cluster's default ingress CA (`openshift-config-managed`
   `default-ingress-cert`): for a Keycloak Route signed by it, use `configMapName` with that CA.
 
-The pod, all three containers, waits until the ConfigMap has key `ca-bundle.crt`, so a backend
-never starts without these CAs; with `inject` on a cluster that doesn't fill it, it waits for good.
-The backend reads the CAs once, when it first needs them: after the ConfigMap changes, a CA added or
-removed, restart it (`oc -n <release namespace> rollout restart deployment/ai-grid-provider-console`).
-Don't set `SSL_CERT_FILE` or `SSL_CERT_DIR` in the backend's container: Go would read those instead.
+The pod, all three containers, waits until the ConfigMap has key `ca-bundle.crt`; with `inject` on
+a cluster that doesn't fill it, it waits for good. Nothing checks what the key holds: with an empty
+or wrong value the backend starts, and its calls fail with `x509: certificate signed by unknown
+authority`. The backend reads the CAs once, when it first needs them: after the ConfigMap changes,
+a CA added or removed, restart it
+(`oc -n <release namespace> rollout restart deployment/ai-grid-provider-console`).
+Don't set `SSL_CERT_DIR` in the backend's container: it replaces the directories Go reads, so the
+added file is ignored. (`SSL_CERT_FILE` replaces only the image's bundle file.)
 
 Argo CD on the hub reads the same repository to deliver Models and Subscriptions, and trusts its own
 list of CAs: add your CA to Argo CD's repository certificates as well.

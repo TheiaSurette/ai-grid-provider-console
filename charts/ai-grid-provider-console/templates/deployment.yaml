@@ -274,7 +274,7 @@ spec:
             {{- if $trustedCA }}
             # Added to the image's CA bundle, which stays: the backend, a Go binary, trusts its
             # bundle file and every file in /etc/pki/tls/certs (crypto/x509's certDirectories), as
-            # long as this container sets neither SSL_CERT_FILE nor SSL_CERT_DIR.
+            # long as this container doesn't set SSL_CERT_DIR, which replaces those directories.
             - name: trusted-ca-bundle
               mountPath: /etc/pki/tls/certs/ai-grid-trusted-ca-bundle.crt
               subPath: ca-bundle.crt
@@ -312,7 +312,7 @@ spec:
         # these CAs until it restarts. The pod waits for key ca-bundle.crt instead.
         - name: trusted-ca-bundle
           configMap:
-            name: {{ . }}
+            name: {{ . | quote }}
             items:
               - key: ca-bundle.crt
                 path: ca-bundle.crt

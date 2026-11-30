@@ -322,7 +322,11 @@ want_ca_mount() { echo "[[\"/etc/pki/tls/certs/ai-grid-trusted-ca-bundle.crt\",\
 for case in \
   "#|[]" \
   "--set backend.trustedCABundle.inject=true#[\"ai-grid-provider-console-trusted-ca-bundle\",false]|$(want_ca_mount ai-grid-provider-console-trusted-ca-bundle)" \
-  "--set backend.trustedCABundle.configMapName=company-ca#|$(want_ca_mount company-ca)"; do
+  "--set backend.trustedCABundle.configMapName=company-ca#|$(want_ca_mount company-ca)" \
+  "--set backend.trustedCABundle.configMapName=null#|[]" \
+  "--set backend.trustedCABundle=null#|[]" \
+  "--set fullnameOverride=grid-console --set backend.trustedCABundle.inject=true#[\"grid-console-trusted-ca-bundle\",false]|$(want_ca_mount grid-console-trusted-ca-bundle)" \
+  "--set-string backend.trustedCABundle.configMapName=123#|$(want_ca_mount 123)"; do
   args="${case%%#*}"
   # shellcheck disable=SC2086 # args is a list of words
   got="$(trusted_ca ${args})"
@@ -342,7 +346,9 @@ if out="$(helm template console "${CHART}" -n ai-grid --set backend.trustedCABun
   echo "check-chart: backend.trustedCABundle with both inject and configMapName must fail the render: ${out}" >&2
   exit 1
 fi
-refused "backend.trustedCABundle.configMapName=Company_CA" --set-string backend.trustedCABundle.configMapName=Company_CA
+for name in Company_CA a..b .ca ca. -ca; do
+  refused "backend.trustedCABundle.configMapName=${name}" --set-string "backend.trustedCABundle.configMapName=${name}"
+done
 refused "backend.trustedCABundle.injected (misspelled)" --set backend.trustedCABundle.injected=true
 
 echo "check-chart: lint passes; the chart's defaults render manifests/base"

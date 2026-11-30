@@ -141,7 +141,7 @@
           "additionalProperties": false,
           "properties": {
             "inject": { "type": "boolean" },
-            "configMapName": { "type": "string", "maxLength": 253, "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$" }
+            "configMapName": { "type": "string", "maxLength": 253, "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$" }
           }
         },
         "resources": { "$ref": "#/definitions/resources" }
