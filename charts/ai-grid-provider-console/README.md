@@ -114,6 +114,46 @@ Replace `CLIENT_SECRET` with the client secret from the organization's identity 
 
 `manifests/idp-secrets` holds the same objects for an install from `manifests/base`.
 
+## Trusted CAs
+
+The backend calls the Git repository (`backend.git.url`) and Keycloak over HTTPS, and trusts the
+public CAs of its image's CA bundle. A server whose certificate comes from a private CA, or is
+self-signed, fails with `x509: certificate signed by unknown authority`: for the Git repository,
+Models and Subscriptions answer Unavailable.
+
+`backend.trustedCABundle` adds CAs: the chart mounts key `ca-bundle.crt` of a ConfigMap as
+`/etc/pki/tls/certs/ai-grid-trusted-ca-bundle.crt`, in the backend's container only. The backend, a
+Go binary, trusts every certificate in that directory as well as its image's bundle, which stays.
+Two ways to give it the ConfigMap:
+
+- `configMapName: <name>`: a ConfigMap you keep in the release namespace, whose key `ca-bundle.crt`
+  holds only your CAs, PEM-encoded. The backend trusts them and its image's bundle, and nothing else
+  changes. Not together with `inject`.
+
+  ```sh
+  oc -n <release namespace> create configmap company-ca --from-file=ca-bundle.crt=company-ca.pem
+  ```
+
+- `inject: true` (OpenShift only), for a cluster that already keeps its private CAs in
+  `proxy/cluster` `spec.trustedCA` (see "Configuring a custom PKI" in the OpenShift documentation;
+  changing it changes the trusted CAs of the whole cluster). The chart creates ConfigMap
+  `<fullnameOverride>-trusted-ca-bundle` (`ai-grid-provider-console-trusted-ca-bundle` by default),
+  empty and labeled `config.openshift.io/inject-trusted-cabundle: "true"`, which OpenShift fills with
+  the cluster's system CAs and the CAs of `spec.trustedCA`. The backend then also trusts the
+  cluster's system CAs, which the cluster's updates maintain: a CA the image's updates distrust, as
+  they did the compromised eMudhra CAs, stays trusted while the cluster's bundle still holds it. The
+  bundle doesn't hold the cluster's default ingress CA (`openshift-config-managed`
+  `default-ingress-cert`): for a Keycloak Route signed by it, use `configMapName` with that CA.
+
+The pod, all three containers, waits until the ConfigMap has key `ca-bundle.crt`, so a backend
+never starts without these CAs; with `inject` on a cluster that doesn't fill it, it waits for good.
+The backend reads the CAs once, when it first needs them: after the ConfigMap changes, a CA added or
+removed, restart it (`oc -n <release namespace> rollout restart deployment/ai-grid-provider-console`).
+Don't set `SSL_CERT_FILE` or `SSL_CERT_DIR` in the backend's container: Go would read those instead.
+
+Argo CD on the hub reads the same repository to deliver Models and Subscriptions, and trusts its own
+list of CAs: add your CA to Argo CD's repository certificates as well.
+
 ## Timeouts
 
 A call goes through the OpenShift router, then kube-auth-proxy, then the BFF, and each waits for the
