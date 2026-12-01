@@ -195,6 +195,16 @@ backend:
     # new namespace on its next write, and Argo CD prunes the old copy; models nobody edits stay
     # in the old namespace, so the spokes serve from both until each model is written again.
     modelsNamespace: ""
+  # More CAs for the backend's outbound HTTPS, such as a Git server (backend.git.url) or Keycloak
+  # whose certificate comes from a private CA (README.md, "Trusted CAs"). The backend trusts them
+  # as well as its image's CA bundle. Both off: the image's bundle only.
+  trustedCABundle:
+    # Create ConfigMap <fullname>-trusted-ca-bundle, which OpenShift fills with the cluster's trusted
+    # CA bundle (its system CAs and the CAs of proxy/cluster spec.trustedCA), and trust it.
+    inject: false
+    # Or trust this existing ConfigMap in the release namespace: key ca-bundle.crt holds your CAs,
+    # PEM. Not with inject.
+    configMapName: ""
   resources:
     requests: { cpu: 50m, memory: 64Mi }
     limits: { memory: 256Mi }

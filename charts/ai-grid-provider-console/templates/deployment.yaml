@@ -263,11 +263,23 @@ spec:
             {{- end }}
             {{- end }}
             {{- end }}
-          {{- if .Values.backend.git.url }}
+          {{- $trustedCA := include "console.trustedCABundleName" . }}
+          {{- if or .Values.backend.git.url $trustedCA }}
           volumeMounts:
+            {{- if .Values.backend.git.url }}
             - name: git-token
               mountPath: /var/run/secrets/ai-grid-git
               readOnly: true
+            {{- end }}
+            {{- if $trustedCA }}
+            # Added to the image's CA bundle, which stays: the backend, a Go binary, trusts its
+            # bundle file and every file in /etc/pki/tls/certs (crypto/x509's certDirectories), as
+            # long as this container doesn't set SSL_CERT_DIR, which replaces those directories.
+            - name: trusted-ca-bundle
+              mountPath: /etc/pki/tls/certs/ai-grid-trusted-ca-bundle.crt
+              subPath: ca-bundle.crt
+              readOnly: true
+            {{- end }}
           {{- end }}
           resources:
             {{- toYaml .Values.backend.resources | nindent 12 }}
@@ -293,4 +305,15 @@ spec:
             items:
               - key: token
                 path: token
+        {{- end }}
+        {{- with include "console.trustedCABundleName" . }}
+        # Required, like the token: Go reads its CAs once per process, the first time it verifies a
+        # certificate, so a backend that started before OpenShift filled the ConfigMap would lack
+        # these CAs until it restarts. The pod waits for key ca-bundle.crt instead.
+        - name: trusted-ca-bundle
+          configMap:
+            name: {{ . | quote }}
+            items:
+              - key: ca-bundle.crt
+                path: ca-bundle.crt
         {{- end }}
