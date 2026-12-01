@@ -311,7 +311,7 @@ refused "authProxy.upstreamTimeout=65" --set-string authProxy.upstreamTimeout=65
 # that ConfigMap, empty, for OpenShift to fill.
 trusted_ca() { # trusted_ca helm-template-args...: the ConfigMap the chart creates|the backend's CA mounts and volume
   local out cm pod
-  out="$(helm template console "${CHART}" -n ai-grid "$@")"
+  out="$(helm template console "${CHART}" -n ai-grid "$@")" || return 1
   cm="$(yq 'select(.kind == "ConfigMap" and .metadata.labels."config.openshift.io/inject-trusted-cabundle" == "true")' <<<"${out}")"
   pod="$(yq 'select(.kind == "Deployment") | .spec.template.spec' <<<"${out}")"
   [[ -z "${cm}" ]] || cm="$(yq -o=json -I=0 '[.metadata.name, has("data")]' <<<"${cm}")"
