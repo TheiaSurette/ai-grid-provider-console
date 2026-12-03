@@ -29,6 +29,7 @@ const (
 	maxOIDCBytes  = 1 << 20
 	keyCacheAge   = 5 * time.Minute
 	keyRefreshGap = time.Second
+	oidcTimeout   = 5 * time.Second
 )
 
 // ErrUnavailable means the configured issuer or its signing keys could not be
@@ -99,6 +100,13 @@ type Validator struct {
 	keys          map[string]*rsa.PublicKey
 	keysExpireAt  time.Time
 	lastRefreshAt time.Time
+	refresh       *keyRefresh
+	refreshErr    error
+}
+
+type keyRefresh struct {
+	done chan struct{}
+	err  error
 }
 
 // New discovers the issuer and loads its signing keys. It fails closed when
@@ -146,9 +154,13 @@ func New(ctx context.Context, cfg Config) (*Validator, error) {
 		return nil, errors.New("OIDC JWKS URL must not include a query or fragment")
 	}
 	v.jwksURL = jwksURI
-	if err := v.refreshKeys(ctx); err != nil {
+	keys, err := v.fetchKeys(ctx)
+	if err != nil {
 		return nil, fmt.Errorf("load OIDC signing keys: %w", err)
 	}
+	v.lastRefreshAt = time.Now()
+	v.keys = keys
+	v.keysExpireAt = v.lastRefreshAt.Add(keyCacheAge)
 	return v, nil
 }
 
@@ -218,36 +230,63 @@ func (v *Validator) Validate(ctx context.Context, raw string) (Principal, error)
 
 func (v *Validator) publicKey(ctx context.Context, kid string) (*rsa.PublicKey, error) {
 	v.mu.Lock()
-	defer v.mu.Unlock()
-
 	now := time.Now()
-	key, found := v.keys[kid]
-	needsRefresh := now.After(v.keysExpireAt) || (!found && now.Sub(v.lastRefreshAt) >= keyRefreshGap)
-	if needsRefresh {
-		if err := v.refreshKeysLocked(ctx); err != nil {
-			if found {
-				return key, nil
-			}
-			return nil, fmt.Errorf("%w: refresh signing keys", ErrUnavailable)
+	key := v.keys[kid]
+	if (key == nil || !now.Before(v.keysExpireAt)) && v.refresh == nil && now.Sub(v.lastRefreshAt) >= keyRefreshGap {
+		v.refresh = &keyRefresh{done: make(chan struct{})}
+		go v.refreshKeys(v.refresh)
+	}
+	refresh, lastErr := v.refresh, v.refreshErr
+	v.mu.Unlock()
+
+	// Cached keys remain usable while a refresh runs or the issuer is unavailable.
+	if key != nil {
+		return key, nil
+	}
+	if refresh != nil {
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("%w: waiting for signing keys: %w", ErrUnavailable, ctx.Err())
+		case <-refresh.done:
 		}
-		key, found = v.keys[kid]
+		lastErr = refresh.err
+
+		v.mu.Lock()
+		key = v.keys[kid]
+		v.mu.Unlock()
+		if key != nil {
+			return key, nil
+		}
 	}
-	if !found {
-		return nil, errors.New("access token signing key was not found")
+	if lastErr != nil {
+		return nil, lastErr
 	}
-	return key, nil
+	return nil, errors.New("access token signing key was not found")
 }
 
-func (v *Validator) refreshKeys(ctx context.Context) error {
+func (v *Validator) refreshKeys(refresh *keyRefresh) {
+	ctx, cancel := context.WithTimeout(context.Background(), oidcTimeout)
+	defer cancel()
+	keys, err := v.fetchKeys(ctx)
+
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	return v.refreshKeysLocked(ctx)
+	v.lastRefreshAt = time.Now()
+	if err == nil {
+		v.keys = keys
+		v.keysExpireAt = v.lastRefreshAt.Add(keyCacheAge)
+	} else {
+		refresh.err = fmt.Errorf("%w: refresh signing keys: %w", ErrUnavailable, err)
+	}
+	v.refreshErr = refresh.err
+	v.refresh = nil
+	close(refresh.done)
 }
 
-func (v *Validator) refreshKeysLocked(ctx context.Context) error {
+func (v *Validator) fetchKeys(ctx context.Context) (map[string]*rsa.PublicKey, error) {
 	var document keySetDocument
 	if err := v.getJSON(ctx, v.jwksURL, &document); err != nil {
-		return err
+		return nil, err
 	}
 	keys := make(map[string]*rsa.PublicKey, len(document.Keys))
 	for _, jwk := range document.Keys {
@@ -261,12 +300,9 @@ func (v *Validator) refreshKeysLocked(ctx context.Context) error {
 		keys[jwk.KeyID] = key
 	}
 	if len(keys) == 0 {
-		return errors.New("issuer returned no usable RS256 signing keys")
+		return nil, errors.New("issuer returned no usable RS256 signing keys")
 	}
-	v.keys = keys
-	v.keysExpireAt = time.Now().Add(keyCacheAge)
-	v.lastRefreshAt = time.Now()
-	return nil
+	return keys, nil
 }
 
 func (v *Validator) getJSON(ctx context.Context, endpoint string, target any) error {
@@ -326,7 +362,7 @@ func newHTTPClient(caFile string, insecure bool) (*http.Client, error) {
 		}
 		transport.TLSClientConfig.RootCAs = roots
 	}
-	return &http.Client{Transport: transport, Timeout: 5 * time.Second}, nil
+	return &http.Client{Transport: transport, Timeout: oidcTimeout}, nil
 }
 
 func parseTrustedURL(name, raw string) (*url.URL, error) {
