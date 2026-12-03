@@ -1,45 +1,79 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useMatch } from 'react-router-dom';
+import { QueryClient } from '@tanstack/react-query';
 import { BackendProvider } from '../api/connect/BackendProvider';
-import { HttpConsoleService } from '../api/HttpConsoleService';
-import type { User } from '../api/types';
+import type { ConsoleSession } from '../context/useConsoleSession';
 import { ConsoleSessionContext } from '../context/useConsoleSession';
+import { BackgroundWritesProvider } from '../notifications/BackgroundWritesProvider';
+import { NotificationsProvider } from '../notifications/NotificationsProvider';
+import { NotificationWatcherProvider } from '../notifications/NotificationWatcherProvider';
+import { browserStorage } from '../utilities/signInAgain';
+import { PluginNotifications } from './PluginNotifications';
+import { PLUGIN_API_PREFIX, pluginConsoleService } from './pluginConsoleService';
+import { AI_GRID_PATH } from './pluginPaths';
 
-const PLUGIN_API_PREFIX = '/api/plugin/ai-grid-provider-console';
+type State = Pick<ConsoleSession, 'user' | 'userLoaded' | 'userError'>;
 
-/** Provides AI Grid's session and backend contexts to all contributed pages. */
 const AIGridContextProvider: React.FC<React.PropsWithChildren> = ({ children }) => {
-  const service = useMemo(() => new HttpConsoleService(undefined, `${PLUGIN_API_PREFIX}/api/v1`), []);
-  const [user, setUser] = useState<User>();
-  const [userLoaded, setUserLoaded] = useState(false);
-  const [userError, setUserError] = useState<Error>();
+  const [{ user, userLoaded, userError }, setState] = useState<State>({ userLoaded: false });
+  const [queryClient] = useState(() => new QueryClient());
+  const request = useRef<{ generation: number; owner?: string }>({ generation: 0 });
+  const inAIGrid = !!useMatch(`${AI_GRID_PATH}/*`);
 
   const loadUser = useCallback(async () => {
+    const pending = request.current;
+    const generation = ++pending.generation;
+    let session: State;
     try {
-      setUser(await service.getUser());
-      setUserError(undefined);
+      session = { user: await pluginConsoleService.getUser(), userLoaded: true };
     } catch (cause) {
-      setUserError(cause instanceof Error ? cause : new Error('Unable to load the signed-in user.'));
-    } finally {
-      setUserLoaded(true);
+      session = {
+        userLoaded: true,
+        userError: cause instanceof Error ? cause : new Error('Unable to load the signed-in user.'),
+      };
     }
-  }, [service]);
+    if (pending.generation !== generation) return;
+    const owner = session.user?.isProviderAdmin ? session.user.username : undefined;
+    if (owner !== pending.owner) {
+      queryClient.clear();
+      pending.owner = owner;
+    }
+    setState(session);
+  }, [queryClient]);
 
   useEffect(() => {
-    void loadUser();
-  }, [loadUser]);
+    if (inAIGrid) void loadUser();
+  }, [inAIGrid, loadUser]);
 
-  const checkSession = useCallback(() => {
-    void loadUser();
-  }, [loadUser]);
+  useEffect(() => {
+    const pending = request.current;
+    return () => {
+      pending.generation++;
+    };
+  }, []);
+
   const session = useMemo(
-    () => ({ user, userLoaded, userError, checkSession }),
-    [user, userLoaded, userError, checkSession],
+    () => ({ user, userLoaded, userError, checkSession: loadUser }),
+    [user, userLoaded, userError, loadUser],
   );
+  const owner = user?.isProviderAdmin ? user.username : undefined;
 
+  // OSAC remounts the route on navigation. Keep the query cache and writes above its routes.
   return (
     <ConsoleSessionContext.Provider value={session}>
-      <BackendProvider checkSession={checkSession} baseUrl={`${window.location.origin}${PLUGIN_API_PREFIX}`}>
-        {children}
+      <BackendProvider
+        checkSession={loadUser}
+        baseUrl={`${window.location.origin}${PLUGIN_API_PREFIX}`}
+        queryClient={queryClient}
+      >
+        <NotificationsProvider storage={browserStorage} owner={owner}>
+          <NotificationWatcherProvider>
+            <BackgroundWritesProvider storage={browserStorage} owner={owner} routePrefix={AI_GRID_PATH}>
+              {owner && <PluginNotifications showTrigger={inAIGrid} />}
+              {children}
+            </BackgroundWritesProvider>
+          </NotificationWatcherProvider>
+        </NotificationsProvider>
       </BackendProvider>
     </ConsoleSessionContext.Provider>
   );

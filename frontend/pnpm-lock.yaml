@@ -9,12 +9,8 @@ overrides:
   qs@>=6.7.0 <6.16.1: 6.16.1
 
 patchedDependencies:
-  '@perses-dev/bar-chart-plugin@0.15.0-beta.1':
-    hash: 4fee1fb6a3e30699a42465eb09a1748d36bacf895af6cf0963428e3976fbd7b5
-    path: patches/@perses-dev__bar-chart-plugin@0.15.0-beta.1.patch
-  '@perses-dev/components@0.56.0-beta.1':
-    hash: 089332f4006c231f705083adfcff50d03505c82633b40654fd222e0f9d47bbff
-    path: patches/@perses-dev__components@0.56.0-beta.1.patch
+  '@perses-dev/bar-chart-plugin@0.15.0-beta.1': 4fee1fb6a3e30699a42465eb09a1748d36bacf895af6cf0963428e3976fbd7b5
+  '@perses-dev/components@0.56.0-beta.1': 089332f4006c231f705083adfcff50d03505c82633b40654fd222e0f9d47bbff
 
 importers:
 
@@ -32,6 +28,9 @@ importers:
       '@connectrpc/connect-web':
         specifier: 2.3.0
         version: 2.3.0(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.3.0(@bufbuild/protobuf@2.16.0))
+      '@emotion/cache':
+        specifier: 11.14.0
+        version: 11.14.0
       '@emotion/react':
         specifier: 11.14.0
         version: 11.14.0(@types/react@19.3.0)(react@19.3.1)

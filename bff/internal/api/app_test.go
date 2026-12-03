@@ -580,7 +580,7 @@ func TestSPAHandler(t *testing.T) {
 	raw := httptest.NewRequest(http.MethodGet, "/", nil)
 	raw.URL.Path = "/../../etc/passwd"
 	rec = httptest.NewRecorder()
-	newSPAHandler(dir, defaultPagePolicy).ServeHTTP(rec, raw)
+	newSPAHandler(dir, defaultPagePolicy, false).ServeHTTP(rec, raw)
 	if rec.Code != 200 || rec.Body.String() != "<html>index</html>" {
 		t.Fatalf("traversal should be cleaned to a client route, got %d %q", rec.Code, rec.Body.String())
 	}

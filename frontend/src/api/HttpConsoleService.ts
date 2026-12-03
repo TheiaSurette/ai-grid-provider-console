@@ -13,6 +13,7 @@ export class HttpConsoleService implements ConsoleService {
   constructor(
     private readonly fetchFn: typeof fetch = (...args) => fetch(...args),
     private readonly apiPrefix = API_PREFIX,
+    private readonly persesApiPrefix = PERSES_API,
   ) {}
 
   getUser(): Promise<User> {
@@ -31,10 +32,13 @@ export class HttpConsoleService implements ConsoleService {
   async listMonitoringDashboards(project: string): Promise<DashboardResource[]> {
     let response: Response;
     try {
-      response = await this.fetchFn(`${PERSES_API}/api/v1/projects/${encodeURIComponent(project)}/dashboards`, {
-        headers: { Accept: 'application/json' },
-        credentials: 'same-origin',
-      });
+      response = await this.fetchFn(
+        `${this.persesApiPrefix}/api/v1/projects/${encodeURIComponent(project)}/dashboards`,
+        {
+          headers: { Accept: 'application/json' },
+          credentials: 'same-origin',
+        },
+      );
     } catch {
       throw new ServiceError(0, 'Unable to reach the console server.');
     }

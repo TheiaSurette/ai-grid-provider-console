@@ -86,12 +86,10 @@ func (a *App) WithRelay(r *relay.Relay) *App {
 func (a *App) Handler() http.Handler {
 	authenticate := a.requireIdentity
 	authorize := a.requireProviderAdmin
-	includePerses := true
 	var assets http.Handler
 	if a.isPlugin {
 		authenticate = a.requireOIDCIdentity
 		authorize = a.requireOSACAdmin
-		includePerses = false
 	}
 	if a.cfg.StaticAssetsDir != "" {
 		// config.Parse refuses a tile URL without a source; a Config built
@@ -99,11 +97,11 @@ func (a *App) Handler() http.Handler {
 		tiles, _ := config.MapTileSource(a.cfg.MapTileURL)
 		assets = newSPAHandler(a.cfg.StaticAssetsDir, pagePolicy(tiles), a.isPlugin)
 	}
-	return a.handler(authenticate, authorize, assets, includePerses)
+	return a.handler(authenticate, authorize, assets)
 }
 
 // handler wires routes shared by both auth modes.
-func (a *App) handler(authenticate, authorize func(http.Handler) http.Handler, assets http.Handler, includePerses bool) http.Handler {
+func (a *App) handler(authenticate, authorize func(http.Handler) http.Handler, assets http.Handler) http.Handler {
 	api := http.NewServeMux()
 	a.registerRoutes(api)
 
@@ -111,10 +109,8 @@ func (a *App) handler(authenticate, authorize func(http.Handler) http.Handler, a
 	root.HandleFunc("GET /healthcheck", a.healthcheck)
 	root.HandleFunc("GET /readyz", a.readyz)
 	root.Handle(APIPrefix+"/", authenticate(authorize(api)))
-	if includePerses {
-		// The Monitoring page's Perses calls use the same caller checks as the API.
-		root.Handle(perses.Prefix+"/", authenticate(authorize(http.HandlerFunc(a.relayPerses))))
-	}
+	// The Monitoring page's Perses calls use the same caller checks as the API.
+	root.Handle(perses.Prefix+"/", authenticate(authorize(http.HandlerFunc(a.relayPerses))))
 	if assets != nil {
 		root.Handle("/", assets)
 	}

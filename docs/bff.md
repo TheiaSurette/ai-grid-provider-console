@@ -44,7 +44,7 @@ path is derived from the unique plugin ID. For example:
 ```yaml
 plugins:
   - id: ai-grid-provider-console
-    url: https://ai-grid.example.com/
+    url: https://ai-grid.example.com/plugins/ai-grid-provider-console/
     bff:
       url: http://ai-grid-provider-console.ai-grid.svc:8080
 ```
@@ -185,7 +185,10 @@ Observability page does (odh-dashboard `packages/observability`): the browser ca
 `/perses/api`, and the server forwards the call with the user's own token
 (`bff/internal/perses`). It is transport like the rest of the BFF. Perses authenticates the token
 and authorizes each project (the Cluster Observability Operator's Perses uses Kubernetes authn
-and authz: projects are namespaces), and its datasource proxy runs the queries.
+and authz: projects are namespaces), and its datasource proxy runs the queries. In plugin mode,
+the browser calls `/api/plugin/ai-grid-provider-console/perses/api` on the OSAC origin. The relay
+requires the OSAC admin role and forwards the validated OSAC access token, which Perses must
+be configured to accept.
 
 **Where the caller's token goes.** The token reaches Perses, and does not stop there. With
 Kubernetes authorization, Perses's datasource proxy sends the caller's `Authorization` header

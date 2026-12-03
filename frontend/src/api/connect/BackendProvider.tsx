@@ -17,10 +17,11 @@ type Props = {
   checkSession: () => void;
   /** A same-origin BFF prefix for a federated console page. */
   baseUrl?: string;
+  queryClient?: QueryClient;
 };
 
-export const BackendProvider: React.FC<Props> = ({ children, transport, checkSession, baseUrl }) => {
-  const [client] = useState(() => new QueryClient());
+export const BackendProvider: React.FC<Props> = ({ children, transport, checkSession, baseUrl, queryClient }) => {
+  const [localClient] = useState(() => queryClient ?? new QueryClient());
   const used = useMemo(
     () =>
       typeof transport === 'function'
@@ -30,7 +31,7 @@ export const BackendProvider: React.FC<Props> = ({ children, transport, checkSes
   );
   return (
     <TransportProvider transport={used}>
-      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      <QueryClientProvider client={queryClient ?? localClient}>{children}</QueryClientProvider>
     </TransportProvider>
   );
 };

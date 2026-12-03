@@ -29,6 +29,7 @@ import { PageStateSection } from '../../components/states/PageStateSection';
 import { RelativeTime } from '../../components/RelativeTime';
 import { SimpleMenuActions } from '../../components/SimpleMenuActions';
 import { StatusLabel } from '../../components/StatusLabel';
+import { useClusterPages } from './clusterPages';
 import { useConsoleSession } from '../../context/useConsoleSession';
 import { useBackgroundWrites } from '../../notifications/useBackgroundWrites';
 import { EMPTY_VALUE } from '../../utilities/format';
@@ -364,6 +365,8 @@ export const ClusterDetailsPage: React.FC = () => {
   const { data: loadedCluster, loaded, error, refresh } = useCluster(name);
   const writes = useMembershipWrites();
   const { user } = useConsoleSession();
+  const { listPath, title } = useClusterPages();
+  const canManage = !!user?.isProviderAdmin;
   const [change, setChange] = useState<MembershipChange>();
   // The AI grid cluster whose Edit dialog is open.
   const [editing, setEditing] = useState<ClusterView>();
@@ -437,7 +440,7 @@ export const ClusterDetailsPage: React.FC = () => {
           OpenShift console
         </Button>
       )}
-      {user?.isProviderAdmin && (
+      {canManage && (
         <SimpleMenuActions
           toggleLabel="Actions"
           ariaLabel={`Actions for ${cluster.name}`}
@@ -461,7 +464,7 @@ export const ClusterDetailsPage: React.FC = () => {
             ) : (
               <Stack hasGutter>
                 <Content component="p">{AI_GRID_SUMMARY}</Content>
-                {user?.isProviderAdmin && (
+                {canManage && (
                   <div>
                     <AddToGridButton cluster={cluster} onAdd={() => setChange({ cluster, join: true })} />
                   </div>
@@ -521,7 +524,7 @@ export const ClusterDetailsPage: React.FC = () => {
         breadcrumb={
           <Breadcrumb>
             <BreadcrumbItem>
-              <Link to="/clusters">Clusters</Link>
+              <Link to={listPath}>{title}</Link>
             </BreadcrumbItem>
             <BreadcrumbItem isActive>{name}</BreadcrumbItem>
           </Breadcrumb>
@@ -535,8 +538,8 @@ export const ClusterDetailsPage: React.FC = () => {
         notFound={{
           what: 'Cluster',
           name,
-          listPath: '/clusters',
-          listLabel: 'Clusters',
+          listPath,
+          listLabel: title,
         }}
       >
         {body()}

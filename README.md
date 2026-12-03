@@ -9,12 +9,14 @@ browser --Connect--> kube-auth-proxy + bff (relay) --> ai-grid-backend --> hub A
 OSAC UI --/api/plugin/<id>/*--> OSAC BFF (token injection) --> BFF :8080 (plugin mode) --> ai-grid-backend
 ```
 
-The console also has an optional federated Organizations page for OSAC UI. In plugin mode, browser
-API calls use `/api/plugin/ai-grid-provider-console/*` on the OSAC UI origin; the OSAC BFF adds the
+The optional OSAC UI plugin includes cluster membership and settings, management of Models
+and Subscriptions, and read-only Overview and Monitoring pages. In plugin mode, the browser
+calls `/api/plugin/ai-grid-provider-console/*` on the OSAC UI origin. The OSAC BFF adds the
 Keycloak access token and forwards to the AI Grid BFF's in-cluster Service on port 8080. The BFF
 validates the token and requires OSAC's existing `admin` role. Standalone mode uses kube-auth-proxy
-and the hub's `ai-grid-provider-admin` SSAR check
-([chart setup](charts/ai-grid-provider-console/README.md#osac-ui-plugin)).
+and the hub's `ai-grid-provider-admin` SSAR check.
+See [local plugin setup](docs/dev-setup.md#run-the-ai-grid-plugin-in-osac-locally) and
+[plugin installation on OpenShift](charts/ai-grid-provider-console/README.md#install-on-an-osac-dev-cluster).
 
 The standalone BFF serves the static frontend, checks who calls with the hub's SSAR and relays the
 browser's calls (`docs/bff.md`). Every call to the cluster

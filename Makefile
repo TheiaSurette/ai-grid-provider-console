@@ -38,13 +38,16 @@ BUF := go run github.com/bufbuild/buf/cmd/buf@v1.57.2
 # commit the backend's proto/buf.lock pins, for google.rpc.BadRequest in its errors.
 API_INPUT := $(BACKEND_REPO)\#ref=$(BACKEND_API_VERSION),subdir=proto
 GOOGLEAPIS := buf.build/googleapis/googleapis:8ac61b9e502343289c8c42b17aa5b245
+# The draft OSAC Models schema used only by the plugin dev server.
+FULFILLMENT_MODELS_API_VERSION := $(strip $(shell cat .fulfillment-models-api-version))
+FULFILLMENT_MODELS_INPUT := https://github.com/ganeshmurthy/osac.git\#ref=$(FULFILLMENT_MODELS_API_VERSION),subdir=proto
 # Generates the TypeScript into $(1)/src/gen, from frontend/ (buf.gen.yaml runs the protoc-gen-es
 # in frontend/node_modules: make install first).
 generate-api-into = cd frontend && \
 	$(BUF) generate '$(API_INPUT)' --exclude-path ai_grid/draft --template buf.gen.yaml -o "$(1)" && \
 	$(BUF) generate '$(GOOGLEAPIS)' --path google/rpc/error_details.proto --template buf.gen.yaml -o "$(1)"
 
-.PHONY: help install dev-cluster dev dev-fake backend-pin generate-api \
+.PHONY: help install dev-cluster dev dev-fake dev-seed backend-pin generate-api generate-fulfillment-models-api \
 	dev-forward-backend dev-forward-perses dev-bff dev-frontend \
 	dev-fake-backend dev-bff-fake dev-frontend-fake \
 	lint test e2e check-generated-api chart-check chart-test \
@@ -89,6 +92,9 @@ dev-fake: ## Without a cluster, on the backend at .backend-api-version and its o
 	$(MAKE) -s dev-frontend-fake & \
 	wait
 
+dev-seed: ## Add a sample model and subscription to the default local dev-fake catalog
+	@BACKEND_DIR='$(BACKEND_DIR)' BACKEND_REPO='$(BACKEND_REPO)' hack/dev-seed.sh
+
 backend-pin: ## Move the console to backend commit SHA (a full SHA on the backend's main): .backend-api-version, frontend/src/gen and the backend image of the chart, manifests/base and the kind test
 ifndef SHA
 	$(error make backend-pin needs SHA, a full ai-grid-provider-backend commit whose sha-<commit> image CI has published)
@@ -105,6 +111,13 @@ generate-api: ## Regenerate frontend/src/gen from the backend's proto at .backen
 
 # dev-cluster: the hub's backend, found by its label unless NAMESPACE is set (NAMESPACE, DEPLOYMENT,
 # SELECTOR: hack/forward-backend.sh), and Perses (PERSES_NAMESPACE, PERSES_SERVICE).
+generate-fulfillment-models-api: ## Regenerate the plugin's draft OSAC Models bindings from .fulfillment-models-api-version
+	@tmp="$$(mktemp -d)" && trap 'rm -rf "$$tmp"' EXIT && \
+	(cd frontend && $(BUF) generate '$(FULFILLMENT_MODELS_INPUT)' \
+	  --path public/osac/public/v1/models_service.proto --template buf.gen.yaml -o "$$tmp") && \
+	mkdir -p frontend/src/gen-fulfillment && \
+	rsync -a --delete "$$tmp/src/gen/" frontend/src/gen-fulfillment/
+
 dev-forward-backend:
 	BACKEND_ADDRESS=$(BACKEND_ADDRESS) hack/forward-backend.sh
 

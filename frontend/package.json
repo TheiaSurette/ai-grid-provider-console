@@ -25,6 +25,7 @@
     "@connectrpc/connect": "2.3.0",
     "@connectrpc/connect-query": "2.3.1",
     "@connectrpc/connect-web": "2.3.0",
+    "@emotion/cache": "11.14.0",
     "@emotion/react": "11.14.0",
     "@emotion/styled": "11.14.1",
     "@hookform/resolvers": "5.9.2",
