@@ -6,8 +6,11 @@
 #   - kube-auth-proxy passes the caller's token to the BFF and puts none in its responses;
 #   - in git mode, the backend may get and list the catalog's Argo CD Applications in
 #     openshift-gitops, and without a Git URL the chart grants no such Role;
-#   - ClusterRole ai-grid-provider-admin grants exactly the BFF's provider-admin right, and the
-#     chart binds it only to the groups and users in providerAdmins;
+#   - ClusterRole ai-grid-provider-admin grants exactly the BFF's provider-admin right and the
+#     Monitoring page's reads (Perses resources, namespaces), and the chart binds it only to the
+#     groups and users in providerAdmins;
+#   - backend.trustedCABundle adds its ConfigMap's CAs to the image's bundle in the backend only,
+#     and inject creates that ConfigMap empty, labeled for OpenShift to fill;
 #   - with its default values, it renders the same objects as manifests/base, apart from the
 #     Namespace (Helm installs into one: --create-namespace) and Helm's own labels. The chart is the
 #     install path; manifests/base is kept for hack/undeploy.sh's fallback and the takeover test
@@ -21,7 +24,7 @@ ALL=(--set backend.clusterWrites=true --set backend.git.url=https://github.com/e
   --set images.console.digest=sha256:0000000000000000000000000000000000000000000000000000000000000000
   --set 'imagePullSecrets[0].name=pull' --set imagePullPolicy=Always
   --set console.perses.url=https://perses.openshift-cluster-observability-operator.svc:8080
-  --set console.perses.project=ai-grid)
+  --set console.perses.project=ai-grid --set backend.trustedCABundle.inject=true)
 
 helm lint --strict "${CHART}" >/dev/null
 helm lint --strict "${CHART}" "${ALL[@]}" >/dev/null
@@ -81,8 +84,9 @@ want='["openshift-gitops",[{"apiGroups":["argoproj.io"],"resources":["applicatio
 got="$(catalog_rules)"
 [[ -z "${got}" ]] || { echo "check-chart: without backend.git.url the chart renders a catalog status Role: ${got}" >&2; exit 1; }
 # Provider admins: ClusterRole ai-grid-provider-admin grants exactly the right the BFF asks the hub
-# about (ProviderAdminCheck in bff/internal/hub/hub.go), and the chart binds it only to the groups
-# and users providerAdmins lists.
+# about (ProviderAdminCheck in bff/internal/hub/hub.go) and the Monitoring page's reads (Perses
+# resources and namespaces), and the chart binds it only to the groups and users providerAdmins
+# lists.
 provider_admin() { # provider_admin <kind> helm-template-args...: the object's name, rules or role, and subjects
   local kind=$1 obj
   shift
@@ -92,7 +96,7 @@ provider_admin() { # provider_admin <kind> helm-template-args...: the object's n
     yq -o=json -I=0 '[.metadata.name, .metadata.labels."app.kubernetes.io/name", .rules // .roleRef, .subjects // []]' <<<"${obj}"
 }
 got="$(provider_admin ClusterRole)"
-want='["ai-grid-provider-admin","ai-grid-provider-console",[{"nonResourceURLs":["/ai-grid/provider-console"],"verbs":["post"]}],[]]'
+want='["ai-grid-provider-admin","ai-grid-provider-console",[{"nonResourceURLs":["/ai-grid/provider-console"],"verbs":["post"]},{"apiGroups":["perses.dev"],"resources":["persesdashboards","persesdatasources","persesglobaldatasources"],"verbs":["get","list"]},{"apiGroups":[""],"resources":["namespaces"],"verbs":["get","list"]}],[]]'
 [[ "${got}" == "${want}" ]] || { echo "check-chart: ClusterRole ai-grid-provider-admin is '${got}', want '${want}'" >&2; exit 1; }
 for args in "" "--set-json providerAdmins.groups=[] --set-json providerAdmins.users=[]"; do
   # shellcheck disable=SC2086 # args is a list of words
@@ -301,5 +305,50 @@ if out="$(helm template console "${CHART}" -n ai-grid --set backend.idpSecrets.n
   exit 1
 fi
 refused "authProxy.upstreamTimeout=65" --set-string authProxy.upstreamTimeout=65
+
+# backend.trustedCABundle: the backend, and only the backend, mounts the ConfigMap's ca-bundle.crt
+# as one more file in /etc/pki/tls/certs, next to the image's bundle; with inject the chart creates
+# that ConfigMap, empty, for OpenShift to fill.
+trusted_ca() { # trusted_ca helm-template-args...: the ConfigMap the chart creates|the backend's CA mounts and volume
+  local out cm pod
+  out="$(helm template console "${CHART}" -n ai-grid "$@")" || return 1
+  cm="$(yq 'select(.kind == "ConfigMap" and .metadata.labels."config.openshift.io/inject-trusted-cabundle" == "true")' <<<"${out}")"
+  pod="$(yq 'select(.kind == "Deployment") | .spec.template.spec' <<<"${out}")"
+  [[ -z "${cm}" ]] || cm="$(yq -o=json -I=0 '[.metadata.name, has("data")]' <<<"${cm}")"
+  echo "${cm}|$(yq -o=json -I=0 '([.containers[].volumeMounts[]? | select(.name == "trusted-ca-bundle")] | map([.mountPath, .subPath, .readOnly]))
+    + [.volumes[] | select(.name == "trusted-ca-bundle") | .configMap]' <<<"${pod}")"
+}
+want_ca_mount() { echo "[[\"/etc/pki/tls/certs/ai-grid-trusted-ca-bundle.crt\",\"ca-bundle.crt\",true],{\"name\":\"$1\",\"items\":[{\"key\":\"ca-bundle.crt\",\"path\":\"ca-bundle.crt\"}]}]"; }
+for case in \
+  "#|[]" \
+  "--set backend.trustedCABundle.inject=true#[\"ai-grid-provider-console-trusted-ca-bundle\",false]|$(want_ca_mount ai-grid-provider-console-trusted-ca-bundle)" \
+  "--set backend.trustedCABundle.configMapName=company-ca#|$(want_ca_mount company-ca)" \
+  "--set backend.trustedCABundle.configMapName=null#|[]" \
+  "--set backend.trustedCABundle=null#|[]" \
+  "--set fullnameOverride=grid-console --set backend.trustedCABundle.inject=true#[\"grid-console-trusted-ca-bundle\",false]|$(want_ca_mount grid-console-trusted-ca-bundle)" \
+  "--set-string backend.trustedCABundle.configMapName=123#|$(want_ca_mount 123)"; do
+  args="${case%%#*}"
+  # shellcheck disable=SC2086 # args is a list of words
+  got="$(trusted_ca ${args})"
+  [[ "${got}" == "${case#*#}" ]] || { echo "check-chart: '${args:-the defaults}' render trusted CA '${got}', want '${case#*#}'" >&2; exit 1; }
+done
+got="$(helm template console "${CHART}" -n ai-grid --set backend.trustedCABundle.inject=true |
+  yq 'select(.kind == "Deployment") | .spec.template.spec.containers[] | select(.volumeMounts[]?.name == "trusted-ca-bundle") | .name')"
+[[ "${got}" == ai-grid-backend ]] || { echo "check-chart: the trusted CA bundle is mounted in '${got}', want ai-grid-backend only" >&2; exit 1; }
+# In git mode the backend mounts both its token and the CAs.
+got="$(helm template console "${CHART}" -n ai-grid --set-string backend.git.url=https://github.com/example/catalog.git \
+  --set backend.trustedCABundle.configMapName=company-ca | yq 'select(.kind == "Deployment")' |
+  yq -o=json -I=0 '[.spec.template.spec.containers[] | select(.name == "ai-grid-backend") | .volumeMounts[].name]')"
+[[ "${got}" == '["git-token","trusted-ca-bundle"]' ]] || { echo "check-chart: in git mode with a trusted CA bundle the backend mounts ${got}" >&2; exit 1; }
+if out="$(helm template console "${CHART}" -n ai-grid --set backend.trustedCABundle.inject=true \
+  --set backend.trustedCABundle.configMapName=company-ca 2>&1 >/dev/null)" ||
+  ! grep -q 'backend.trustedCABundle: set inject or configMapName, not both' <<<"${out}"; then
+  echo "check-chart: backend.trustedCABundle with both inject and configMapName must fail the render: ${out}" >&2
+  exit 1
+fi
+for name in Company_CA a..b .ca ca. -ca; do
+  refused "backend.trustedCABundle.configMapName=${name}" --set-string "backend.trustedCABundle.configMapName=${name}"
+done
+refused "backend.trustedCABundle.injected (misspelled)" --set backend.trustedCABundle.injected=true
 
 echo "check-chart: lint passes; the chart's defaults render manifests/base"

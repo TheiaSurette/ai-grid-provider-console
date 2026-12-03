@@ -9,14 +9,17 @@
 #   2. helm install: the pod is ready, the proxy refuses a caller without a token, accepts a
 #      ServiceAccount token (TokenReview) and drops the identity headers a caller forges, the BFF answers isProviderAdmin from the cluster's access
 #      review (patch on ManagedClusters and a cluster reader's get on every non-resource URL are
-#      not enough, ClusterRole ai-grid-provider-admin is),
+#      not enough, ClusterRole ai-grid-provider-admin is, and it may also read Perses dashboards
+#      and datasources and namespaces for the Monitoring page, and write nothing),
 #      and Clusters/List over the relay lists ManagedClusters through the backend; no
 #      response, the proxy's own included, carries the caller's token; the
 #      backend may get and list the catalog's Argo CD Applications in openshift-gitops and no
 #      more; only the proxy listens off loopback;
-#   3. helm upgrade with backend.clusterWrites and providerAdmins.users: the chart's binding makes
-#      the tester a provider admin, the backend may label ManagedClusters ai-grid/*, and the
-#      admission policy refuses its other changes;
+#   3. helm upgrade with backend.clusterWrites, providerAdmins.users and
+#      backend.trustedCABundle.configMapName: the pod starts once the CA ConfigMap exists, the
+#      backend has its CAs next to the image's bundle, the chart's binding makes the tester a
+#      provider admin, the backend may label ManagedClusters ai-grid/*, and the admission policy
+#      refuses its other changes;
 #   4. helm uninstall removes the cluster-scoped objects and the Role in openshift-gitops, and
 #      keeps the IdP secret namespace and the Secrets in it.
 # Not covered: OpenShift's OAuth login in a browser, the service CA and the Route's router.
@@ -356,6 +359,39 @@ expect 403 "a cluster reader's Connect calls stop at the BFF" "${auth[@]}" "${co
 k create clusterrolebinding tester-provider-admin --clusterrole=ai-grid-provider-admin \
   --serviceaccount=default:tester --dry-run=client -o yaml | k apply -f - >/dev/null
 tester_can yes post /ai-grid/provider-console || fail "bound to ai-grid-provider-admin, the tester may not post to /ai-grid/provider-console"
+# The Monitoring page's reads, as Perses asks them with the caller's token (get on its resources in
+# the project's namespace, and on the global datasources), and as ACM's rbac-query-proxy needs them
+# (the namespaces the caller can see). Reads only: no Secrets and no writes. Asked with a
+# SubjectAccessReview, as Perses asks (global datasources in namespace "*"): kind has no Perses
+# CRDs, and without them `kubectl auth can-i` can't resolve the resource, so it doesn't ask about
+# group perses.dev.
+tester_may() { # tester_may <yes|no> <verb> <group> <resource> [namespace]
+  local want=$1 verb=$2 group=$3 resource=$4 ns=${5:-} got
+  got="$(k create -o jsonpath='{.status.allowed}' -f - <<JSON 2>/dev/null || true
+{"apiVersion": "authorization.k8s.io/v1", "kind": "SubjectAccessReview",
+ "spec": {"user": "${TESTER}", "groups": ["system:serviceaccounts", "system:serviceaccounts:default", "system:authenticated"],
+  "resourceAttributes": {"verb": "${verb}", "group": "${group}", "resource": "${resource}", "namespace": "${ns}"}}}
+JSON
+)"
+  case "${got}" in
+    true) got=yes ;;
+    false) got=no ;;
+    *) fail "the SubjectAccessReview for ${verb} ${resource}.${group} in '${ns}' failed" ;;
+  esac
+  [[ "${got}" == "${want}" ]] || fail "bound to ai-grid-provider-admin, may ${verb} ${resource}.${group} in '${ns}': ${got}, want ${want}"
+}
+for resource in persesdashboards persesdatasources; do
+  for verb in get list; do tester_may yes "${verb}" perses.dev "${resource}" redhat-ods-monitoring; done
+  for verb in create patch delete; do tester_may no "${verb}" perses.dev "${resource}" redhat-ods-monitoring; done
+done
+for verb in get list; do
+  tester_may yes "${verb}" perses.dev persesglobaldatasources "*"
+  tester_may yes "${verb}" "" namespaces
+done
+tester_may no patch perses.dev persesglobaldatasources "*"
+tester_may no create "" namespaces
+tester_may no get "" secrets redhat-ods-monitoring
+pass "ai-grid-provider-admin may read Perses dashboards and datasources and namespaces, and no more"
 k apply -f - >/dev/null <<'YAML'
 apiVersion: cluster.open-cluster-management.io/v1
 kind: ManagedCluster
@@ -433,16 +469,25 @@ open="$(grep -v -e '^127\.0\.0\.1:' -e '^::1:' <<<"${listeners}" || true)"
 [[ "$(sed -E 's/.*:([0-9]+)$/\1/' <<<"${open}" | sort -u)" == 8443 ]] || fail "only :8443 may listen off loopback, got: ${open}"
 pass "only the proxy's :8443 listens off loopback"
 
-step "3. helm upgrade with backend.clusterWrites and providerAdmins"
+step "3. helm upgrade with backend.clusterWrites, providerAdmins and backend.trustedCABundle"
 # The question the BFF asks the hub (ProviderAdminCheck, bff/internal/hub/hub.go), now answered by
 # the chart's own ClusterRoleBinding instead of the one made by hand above.
 k delete clusterrolebinding tester-provider-admin >/dev/null
 tester_can no post /ai-grid/provider-console || fail "without a binding the tester is still a provider admin"
 helm --kube-context "${CTX}" upgrade console "${CHART}" -n "${NS}" "${VALUES[@]}" \
-  --set backend.clusterWrites=true --set-json "providerAdmins.users=[\"${TESTER}\"]" >/dev/null
+  --set backend.clusterWrites=true --set-json "providerAdmins.users=[\"${TESTER}\"]" \
+  --set backend.trustedCABundle.configMapName=test-ca >/dev/null
+# The pod waits for the CA ConfigMap, created only now; the proxy's certificate stands in for a CA.
+k -n "${NS}" create configmap test-ca --from-file=ca-bundle.crt="${TMP}/tls.crt" >/dev/null
 rollout
 tester_can yes post /ai-grid/provider-console || fail "providerAdmins.users does not make the tester a provider admin"
 pass "providerAdmins.users binds ClusterRole ai-grid-provider-admin"
+# backend.trustedCABundle: the CAs are one more file next to the image's bundle, which stays.
+k -n "${NS}" exec "deploy/${NAME}" -c ai-grid-backend -- cat /etc/pki/tls/certs/ai-grid-trusted-ca-bundle.crt |
+  cmp -s - "${TMP}/tls.crt" || fail "the backend lacks the trusted CA bundle in /etc/pki/tls/certs"
+k -n "${NS}" exec "deploy/${NAME}" -c ai-grid-backend -- test -s /etc/pki/tls/certs/ca-bundle.crt ||
+  fail "the trusted CA bundle hides the image's own bundle"
+pass "backend.trustedCABundle adds its CAs next to the image's bundle"
 loaded=
 for _ in $(seq 1 30); do # the policy takes a moment to load
   if ! k label managedcluster site-a policy-probe=1 --as="${SA}" --dry-run=server >/dev/null 2>&1; then

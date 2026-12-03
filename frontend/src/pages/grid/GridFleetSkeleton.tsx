@@ -1,13 +1,41 @@
-import { Card, CardBody, CardHeader, CardTitle, Flex, Skeleton, Stack, Title } from '@patternfly/react-core';
+import {
+  Card,
+  CardBody,
+  CardHeader,
+  CardTitle,
+  Flex,
+  Grid,
+  StackItem,
+  Skeleton,
+  Stack,
+  Title,
+} from '@patternfly/react-core';
 import { StatCard } from '../../components/StatCard';
 import { GridFleetLayout } from './GridFleetLayout';
 
 export const GridFleetSkeleton = () => (
   <GridFleetLayout
     summaryColumns={6}
-    summary={['Clusters', 'Sites'].map((label) => (
-      <StatCard key={label} label={label} value={null} />
-    ))}
+    summary={
+      <>
+        <Card isCompact isFullHeight>
+          <CardTitle>Cluster details</CardTitle>
+          <CardBody>
+            <Grid hasGutter span={4}>
+              {['Total', 'Ready'].map((label) => (
+                <Stack key={label}>
+                  <StackItem>
+                    <Skeleton aria-hidden="true" fontSize="2xl" width="2rem" />
+                  </StackItem>
+                  <StackItem>{label}</StackItem>
+                </Stack>
+              ))}
+            </Grid>
+          </CardBody>
+        </Card>
+        <StatCard label="Sites" value={null} />
+      </>
+    }
     drawerHead={<Skeleton aria-hidden="true" width="100%" height="2.25rem" />}
     drawerBody={
       <Stack hasGutter>

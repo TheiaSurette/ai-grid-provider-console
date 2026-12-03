@@ -584,6 +584,11 @@ secrets out of the Application specs in that namespace. Backend images with git 
 without `url`; leave it empty for older ones. `hack/deploy.sh` sets it from `GIT_URL`, `GIT_BRANCH`, `GIT_TOKEN`,
 `GIT_GRID_NAMESPACE` (`grid` on the dev hub) and `GIT_MODELS_NAMESPACE`, creating the Secret.
 
+`backend.trustedCABundle` makes the backend trust a Git server or Keycloak whose certificate comes
+from a private CA: the chart adds CAs to the backend image's own, either the cluster's trusted CA
+bundle, which OpenShift injects (`inject: true`), or a ConfigMap of yours (`configMapName`). Off by
+default. The chart's README explains both ("Trusted CAs").
+
 The chart doesn't create the `OAuthClient`, the proxy's Secret, the backend's Keycloak Secret or its Git token Secret:
 `hack/deploy.sh` does, or ai-grid-env-setup's `bootstrap/60-console.sh`. Generated secrets would
 need Helm's `lookup`, which returns nothing under `helm template` and Argo CD, so every render

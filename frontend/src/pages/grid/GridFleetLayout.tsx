@@ -13,7 +13,7 @@ import type { ReactNode } from 'react';
 import './grid-fleet.css';
 
 type Props = {
-  summaryColumns: 4 | 6;
+  summaryColumns: 3 | 6;
   summary: ReactNode;
   drawerHead: ReactNode;
   drawerBody: ReactNode;
